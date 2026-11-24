@@ -58,16 +58,18 @@ void overwrite_data() {
 }
 
 void use_all_mem(size_t count) {
+	printf("Use_all_Mem\n");
 	for (size_t i = 0; i < count; i++) {
-		char *ptr = ft_malloc(sizeof(char) * 1021);
-		ft_free(ptr);
+		char *ptr = ft_malloc(sizeof(char) * 300);
+		if (i % 2) ft_free(ptr);
 	}
+	printf("\n");
 }
 
 int main() {
-	//alloc_and_free();
+	alloc_and_free();
 	//overwrite_data();
-	use_all_mem(1000000);
+	use_all_mem(15);
 
 	assert(munmap(alloc.tiny_pool, getpagesize()) != -1);
 	return (0);
