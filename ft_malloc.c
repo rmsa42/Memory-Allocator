@@ -1,24 +1,12 @@
 #include "ft_malloc.h"
 
-static void print_alloc(Chunk *h, size_t size_req) {
-	void *ptr_data = h + 1;
-	void *ptr_end = (char *)h + h->size;
+static void print_free_list() {
+	Free_node *tmp = alloc.free_list;
 
-	printf("Alloc Info %zu\n", alloc_count);
-	printf("\tTotal: %p - %p %zu bytes\n", h, ptr_end, h->size);
-	printf("\tMetadata: %p - %p %zu bytes\n", h, h + 1, sizeof(Chunk));
-	printf("\tPtrData: %p - %p %zu bytes\n", ptr_data, ptr_end, h->size - sizeof(Chunk));
-	printf("\tSizeReq: %zu bytes\n", size_req);
-}
-
-static void print_free(Chunk *h) {
-	Chunk *head = alloc.free_list;
-
-	printf("Free Ptr: %p\n", h);
-	printf("\tFree list:");
-	while (head != NULL) {
-		printf(" [%p, %p, %zu]", head, head->prev, head->size);
-		head = head->next;
+	while (tmp != NULL) {
+		Header *h = (Header *)tmp - 1;
+		printf("[%p, %zu]", h, h->size);
+		tmp = tmp->next;
 	}
 	printf("\n");
 }
@@ -32,88 +20,98 @@ static size_t size_class(size_t size) {
 	return (tiny_class);
 }
 
-static void *alignptr(void *ptr, short align) {
-	uintptr_t _ptr = 0;
-	short mod;
+static void *init_pool(size_t size) {
+	void *pool = mmap(NULL, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+	assert(pool != NULL);
+	Header *h = pool;
+	h->size = size - sizeof(Header);
+	h->alloc = false;
+	return (pool);
+}
 
-	memcpy(&_ptr, &ptr, sizeof(uintptr_t));
-	mod = _ptr % align;
-	if (mod == 0) {
-		return (ptr);
+static void *find_chunk(size_t size) {
+	Free_node *free_list = alloc.free_list;
+	Header *h = (Header *)free_list - 1;
+
+	while (free_list != NULL && h->size < size) {
+		free_list = free_list->next;
+		h = (Header *)free_list - 1;
 	}
-	_ptr += align - mod;
-	memcpy(&ptr, &_ptr, sizeof(uintptr_t));
-	return (ptr);
+	if (free_list == NULL) {
+		printf("Need more memory\n");
+		exit(1);
+	}
+
+	printf("Chunk %p\n", h);
+	return (h);
+}
+
+static void split_chunk(Free_node *alloced_chunk, Header *footer, size_t size) {
+	Header *split_h = footer + 1;
+	Free_node *split_chunk = (Free_node *)(split_h + 1);
+
+	split_h->size = footer->size - size - sizeof(Header) * 2;
+	split_h->alloc = false;
+	split_chunk->next = alloced_chunk->next;
+	split_chunk->prev = alloced_chunk->prev;
+	if (alloced_chunk == alloc.free_list) {
+		printf("New Header %p %zu\n", split_h, split_h->size);
+		alloc.free_list = split_chunk;
+		printf("New free list head %p\n", alloc.free_list);
+	} else {
+		if (split_chunk->next != NULL) split_chunk->next->prev = split_chunk;
+		if (split_chunk->prev != NULL) split_chunk->prev->next = split_chunk;
+	}
 }
 
 void *ft_malloc(size_t size) {
 	if (!alloc.init) {
 		alloc.init = true;
-		alloc.tiny_pool = mmap(NULL, getpagesize(), PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-		assert(alloc.tiny_pool != NULL);
-		alloc.free_list = (Chunk *)alloc.tiny_pool;
-		alloc.free_list->size = getpagesize();
-		alloc.free_list->alloc = false;
+		alloc.tiny_pool = init_pool(getpagesize());
+		alloc.free_list = (Free_node *)((Header *)alloc.tiny_pool + 1);
 		alloc.free_list->next = NULL;
-		printf("Mmap %p - %p %zu\n", alloc.tiny_pool, (char *)alloc.tiny_pool + alloc.free_list->size, alloc.free_list->size);
+		alloc.free_list->prev = NULL;
+		printf("MMap %p FreeList %p\n", alloc.tiny_pool, alloc.free_list);
 	}
-	Chunk *chunk = alloc.free_list;
-	size_t alloc_size = size_class(size) + sizeof(Chunk);
+	size_t aligned_size = size_class(size);
+	Header *chunk = find_chunk(aligned_size);
+	Header *footer = (Header *)((char *)(chunk + 1) + aligned_size);
+	footer->size = chunk->size; // Just to work in split_chunk
+	printf("Aligned footer %p %zu\n", footer, footer->size);
 
-	if (chunk->size > alloc_size) {
-		alloc.free_list = (Chunk *)((char *)chunk + alloc_size);
-		alloc.free_list->size = chunk->size - alloc_size;
-		alloc.free_list->alloc = false;
-		alloc.free_list->next = chunk->next;
-		alloc.free_list->prev = chunk;
-		if (alloc.free_list->next != NULL) chunk->next->prev = alloc.free_list;
-		chunk->size = alloc_size;
-	} else {
-		while (chunk != NULL && alloc_size > chunk->size) {
-			chunk = chunk->next;
+	if (chunk->size > aligned_size) {
+		split_chunk((Free_node *)(chunk + 1), footer, aligned_size);
+	} else if (chunk->size == aligned_size) {
+		Free_node *free_node = (Free_node *)chunk + 1;
+		if (free_node == alloc.free_list) {
+			alloc.free_list = free_node->next;
+		} else {
+			pop_node(free_node);
 		}
-		assert(chunk != NULL);
-		if (chunk->prev != NULL) chunk->prev->next = chunk->next;
-		if (chunk->next != NULL) chunk->next->prev = chunk->prev;
-		printf("Search a node %p\n", chunk);
 	}
-	chunk->next = (Chunk *)((char *)chunk + chunk->size);
+	chunk->size = aligned_size;
 	chunk->alloc = true;
-	printf("ChunkN %p\n", chunk->next);
+	footer->size = aligned_size;
+	footer->alloc = true;
+	printf("Alloc %p - %p %zu, Total %zu bytes\n", chunk + 1, (char *)(chunk + 1) + chunk->size, chunk->size, sizeof(Header) * 2 + chunk->size);
 
-	// Preparing the ptr to return it to the user
-	void *ptr = chunk + 1; // Pass the block header
-	ptr = alignptr(ptr, 16); // Align the ptr to 16 bytes
-
-	// Start Debug
-	print_alloc(chunk, size);
-	VALGRIND_MALLOCLIKE_BLOCK(ptr, PTR_SIZE(ptr), 0, 0);
-	alloc_count++;
-	// End Debug
-
+	void *ptr = (void *)(chunk + 1);
 	return (ptr);
 }
 
 void ft_free(void *ptr) {
-	Chunk *chunk = (Chunk *)ptr - 1;
-
-	VALGRIND_FREELIKE_BLOCK(ptr, 0);
-	chunk->alloc = false;
-	if (chunk->prev != NULL) {
-		printf("\tIsPrevFree %d\n", chunk->prev->alloc);
+	if (ptr == NULL) {
+		return;
 	}
-	if (chunk->next != NULL) {
-		printf("\tIsNextFree %d\n", chunk->next->alloc);
-	}
-	chunk->next = NULL;
-
-	Chunk *tmp = alloc.free_list;
-	tmp->prev = chunk;
-	while (tmp->next != NULL) {
-		tmp = tmp->next;
-	}
-	tmp->next = chunk;
-	chunk->prev = tmp;
-	print_free(chunk);
+	Header *h = (Header *)ptr - 1;
+	Header *f = (Header *)((char *)ptr + h->size);
+	printf("Free Header %p %zu\n", h, h->size);
+	printf("Free Footer %p %zu\n", f, f->size);
+	Header *next_chunk = f + 1;
+	Header *prev_chunk = h - 1;
+	printf("Next %p %zu %d\n", next_chunk, next_chunk->size, next_chunk->alloc);
+	printf("Prev %p %zu %d\n", prev_chunk, prev_chunk->size, next_chunk->alloc);
+	push_front((Free_node *)ptr);
+	print_free_list();
 }
 
