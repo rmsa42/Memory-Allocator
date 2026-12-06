@@ -41,9 +41,13 @@ static Alloc alloc;
 	free_node->next = cpy_node->next;	\
 	free_node->prev = cpy_node->prev;	\
 
-#define pop_node(free_node)													\
-	if (free_node->next != NULL) free_node->next->prev = free_node->prev;	\
-	if (free_node->prev != NULL) free_node->prev->next = free_node->next;	\
+#define pop_node(head, free_node)													\
+	if ((free_node) == head) {														\
+		head = (free_node)->next;													\
+	} else {																		\
+		if ((free_node)->next != NULL) (free_node)->next->prev = (free_node)->prev;	\
+		if ((free_node)->prev != NULL) (free_node)->prev->next = (free_node)->next;	\
+	}																				\
 
 #define push_front(free_node)					\
 	(free_node)->next = alloc.free_list;		\

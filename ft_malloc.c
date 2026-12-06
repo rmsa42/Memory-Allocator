@@ -20,39 +20,38 @@ static void *init_pool(size_t size) {
 	return (pool);
 }
 
-static void *find_chunk(size_t size) {
-	Free_Node *free_list = alloc.free_list;
-	Chunk_Data *h = (Chunk_Data *)free_list - 1;
+static void *find_chunk(size_t asize) {
+	Free_Node *chunks = alloc.free_list;
+	Chunk_Data *chunk_h = (Chunk_Data *)chunks - 1;
 
-	while (free_list != NULL && h->size < size) {
-		free_list = free_list->next;
-		h = (Chunk_Data *)free_list - 1;
+	while (chunks != NULL && chunk_h->size < asize) {
+		chunks = chunks->next;
+		chunk_h = (Chunk_Data *)chunks - 1;
 	}
-	if (free_list == NULL) {
+	if (chunks == NULL) {
 		printf("Need more memory\n");
 		exit(1);
 	}
 
-	printf("Chunk %p\n", h);
-	return (h);
+	printf("Chunk %p\n", chunk_h);
+	return (chunk_h);
 }
 
-static void split_chunk(Free_Node *alloced_chunk, Chunk_Data *footer, size_t size) {
-	Chunk_Data *split_h = footer + 1;
-	Free_Node *split_chunk = (Free_Node *)(split_h + 1);
+// This version does a pop and a push_front of a node. If there's no remainder only makes a pop
+static void split_chunk(Chunk_Data *chunk_h, size_t asize) {
+	size_t chunk_total_size = asize + sizeof(Chunk_Data) * 2;
+	Chunk_Data *chunk_rem_h = (Chunk_Data *)((char *)chunk_h + chunk_total_size);
+	Free_Node *chunk_rem_node = (Free_Node *)(chunk_rem_h + 1);
+	Free_Node *chunk_node = (Free_Node *)(chunk_h + 1);
 
-	split_h->size = footer->size - size - sizeof(Chunk_Data) * 2;
-	split_h->alloc = false;
-	split_chunk->next = alloced_chunk->next;
-	split_chunk->prev = alloced_chunk->prev;
-	if (alloced_chunk == alloc.free_list) {
-		printf("New Chunk_Data %p %zu\n", split_h, split_h->size);
-		alloc.free_list = split_chunk;
-		printf("New free list head %p\n", alloc.free_list);
-	} else {
-		if (split_chunk->next != NULL) split_chunk->next->prev = split_chunk;
-		if (split_chunk->prev != NULL) split_chunk->prev->next = split_chunk;
+	pop_node(alloc.free_list, chunk_node);
+	if (chunk_h->size - asize == 0) {
+		printf("\tHaha Got it\n");
+		return;
 	}
+	// Create a new node with the remainder size
+	chunk_rem_h->size = chunk_h->size - chunk_total_size;
+	push_front(chunk_rem_node);
 }
 
 void *ft_malloc(size_t size) {
@@ -60,33 +59,20 @@ void *ft_malloc(size_t size) {
 		alloc.init = true;
 		alloc.tiny_pool = init_pool(getpagesize());
 		alloc.free_list = (Free_Node *)((Chunk_Data *)alloc.tiny_pool + 1);
-		alloc.free_list->next = NULL;
-		alloc.free_list->prev = NULL;
 		printf("MMap %p FreeList %p\n", alloc.tiny_pool, alloc.free_list);
 	}
-	size_t aligned_size = align16size(size);
-	Chunk_Data *chunk = find_chunk(aligned_size);
-	Chunk_Data *footer = (Chunk_Data *)((char *)(chunk + 1) + aligned_size);
-	footer->size = chunk->size; // Just to work in split_chunk
-	printf("Footer %p %zu\n", footer, footer->size);
+	size_t asize = align16size(size);
+	Chunk_Data *chunk_h = find_chunk(asize);
+	Chunk_Data *chunk_f = (Chunk_Data *)((char *)(chunk_h + 1) + asize);
 
-	if (chunk->size > aligned_size) {
-		split_chunk((Free_Node *)(chunk + 1), footer, aligned_size);
-	} else if (chunk->size == aligned_size) {
-		Free_Node *free_node = (Free_Node *)chunk + 1;
-		if (free_node == alloc.free_list) {
-			alloc.free_list = free_node->next;
-		} else {
-			pop_node(free_node);
-		}
-	}
-	chunk->size = aligned_size;
-	chunk->alloc = true;
-	footer->size = aligned_size;
-	footer->alloc = true;
-	printf("Alloc %p - %p %zu, Total %zu bytes\n", chunk + 1, (char *)(chunk + 1) + chunk->size, chunk->size, sizeof(Chunk_Data) * 2 + chunk->size);
+	split_chunk(chunk_h, asize);
+	chunk_h->size = asize;
+	chunk_h->alloc = true;
+	chunk_f->size = asize;
+	chunk_f->alloc = true;
+	printf("Alloc %p - %p %zu, Total %zu bytes\n\n", chunk_h + 1, (char *)(chunk_h + 1) + chunk_h->size, chunk_h->size, sizeof(Chunk_Data) * 2 + chunk_h->size);
 
-	return ((void *)(chunk + 1));
+	return ((void *)(chunk_h + 1));
 }
 
 // Need to clean this function
@@ -105,11 +91,7 @@ static bool coalesce(Chunk_Data *h, Chunk_Data *f) {
 		printf("N&P size %zu %zu\n", next_chunk->size, next_chunk->size);
 		prev_chunk->size += h->size + next_chunk->size + sizeof(Chunk_Data) * 4;
 		prev_h->size = prev_chunk->size;
-		if (pop == alloc.free_list) {
-			alloc.free_list = pop->next;
-		} else {
-			pop_node(pop);
-		}
+		pop_node(alloc.free_list, pop);
 		printf("Coalesce prev size %zu\n", prev_h->size);
 		return (true);
 	} else if (!prev_alloc) {
