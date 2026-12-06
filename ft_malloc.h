@@ -59,4 +59,5 @@ static Alloc alloc;
 
 void *ft_malloc(size_t size);
 void ft_free(void *ptr);
+void show_mem_alloc();
 

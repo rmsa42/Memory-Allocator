@@ -1,5 +1,21 @@
 #include "ft_malloc.h"
 
+void show_mem_alloc() {
+	char *pool = (char *)alloc.tiny_pool;
+	size_t offset = 0;
+
+	printf("Pool : %p\n", pool);
+	while (offset < 4096) {
+		Chunk_Data *chunk_h = (Chunk_Data *)(pool + offset);
+		if (chunk_h->alloc == true) {
+			printf("\t%p - %p : %zu bytes\n", chunk_h + 1, (char *)(chunk_h + 1) + chunk_h->size, chunk_h->size);
+		}
+		if (chunk_h->size == 0) offset += 16;
+		else offset += chunk_h->size + sizeof(Chunk_Data) * 2;
+	}
+	printf("End\n");
+}
+
 static void print_free_list() {
 	Free_Node *tmp = alloc.free_list;
 
@@ -17,6 +33,7 @@ static void *init_pool(size_t size) {
 	Chunk_Data *h = pool;
 	h->size = size - sizeof(Chunk_Data) * 2;
 	h->alloc = false;
+	// Perhaps i need to set up the footer as well
 	return (pool);
 }
 
@@ -33,7 +50,6 @@ static void *find_chunk(size_t asize) {
 		exit(1);
 	}
 
-	printf("Chunk %p\n", chunk_h);
 	return (chunk_h);
 }
 
@@ -50,6 +66,7 @@ static void split_chunk(Chunk_Data *chunk_h, size_t asize) {
 		return;
 	}
 	// Create a new node with the remainder size
+	// Perhaps i need to set up the remainder footer as well
 	chunk_rem_h->size = chunk_h->size - chunk_total_size;
 	push_front(chunk_rem_node);
 }
@@ -70,7 +87,6 @@ void *ft_malloc(size_t size) {
 	chunk_h->alloc = true;
 	chunk_f->size = asize;
 	chunk_f->alloc = true;
-	printf("Alloc %p - %p %zu, Total %zu bytes\n\n", chunk_h + 1, (char *)(chunk_h + 1) + chunk_h->size, chunk_h->size, sizeof(Chunk_Data) * 2 + chunk_h->size);
 
 	return ((void *)(chunk_h + 1));
 }
@@ -87,7 +103,6 @@ static bool coalesce(Chunk_Data *h, Chunk_Data *f) {
 	if (!prev_alloc && !next_alloc) {
 		Chunk_Data *prev_h = (Chunk_Data *)((char *)prev_chunk - prev_chunk->size - sizeof(Chunk_Data));
 		Free_Node *pop = (Free_Node *)(next_chunk + 1);
-
 		printf("N&P size %zu %zu\n", next_chunk->size, next_chunk->size);
 		prev_chunk->size += h->size + next_chunk->size + sizeof(Chunk_Data) * 4;
 		prev_h->size = prev_chunk->size;

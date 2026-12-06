@@ -25,6 +25,7 @@ void alloc_and_free() {
 	char *str1 = ft_malloc(sizeof(char) * ssize);
 	char *str2 = ft_malloc(sizeof(char) * ssize);
 	char *str3 = ft_malloc(sizeof(char) * ssize);
+	show_mem_alloc();
 
 	ft_free(str1);
 	ft_free(str2);
