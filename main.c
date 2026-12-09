@@ -96,7 +96,7 @@ void test_coalesce() {
 }
 
 int main() {
-	alloc_and_free();
+	//alloc_and_free();
 	//overwrite_data();
 	//use_all_mem(15);
 	//empty_free_list();

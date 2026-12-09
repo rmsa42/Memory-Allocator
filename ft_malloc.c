@@ -29,7 +29,7 @@ static void print_free_list() {
 
 static void *init_pool(size_t size) {
 	void *pool = mmap(NULL, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-	assert(pool != NULL);
+	assert(pool != MAP_FAILED);
 	Chunk_Data *h = pool;
 	h->size = size - sizeof(Chunk_Data) * 2;
 	h->alloc = false;
@@ -76,7 +76,8 @@ void *ft_malloc(size_t size) {
 		alloc.init = true;
 		alloc.tiny_pool = init_pool(getpagesize());
 		alloc.free_list = (Free_Node *)((Chunk_Data *)alloc.tiny_pool + 1);
-		printf("MMap %p FreeList %p\n", alloc.tiny_pool, alloc.free_list);
+		printf("MMap %p, %zu bytes\n", alloc.tiny_pool, ((Chunk_Data *)alloc.tiny_pool)->size);
+		printf("FreeList %p\n", alloc.free_list);
 	}
 	size_t asize = align16size(size);
 	Chunk_Data *chunk_h = find_chunk(asize);
@@ -102,32 +103,29 @@ static bool coalesce(Chunk_Data *h, Chunk_Data *f) {
 	printf("N&P %p %p\n", next_chunk, prev_chunk);
 	if (!prev_alloc && !next_alloc) {
 		Chunk_Data *prev_h = (Chunk_Data *)((char *)prev_chunk - prev_chunk->size - sizeof(Chunk_Data));
+		Chunk_Data *next_f = (Chunk_Data *)((char *)next_chunk + next_chunk->size + sizeof(Chunk_Data));
 		Free_Node *pop = (Free_Node *)(next_chunk + 1);
-		printf("N&P size %zu %zu\n", next_chunk->size, next_chunk->size);
-		prev_chunk->size += h->size + next_chunk->size + sizeof(Chunk_Data) * 4;
-		prev_h->size = prev_chunk->size;
+		//printf("N&P size %zu %zu\n", next_chunk->size, next_chunk->size);
+		next_f->size = prev_chunk->size + h->size + next_chunk->size + sizeof(Chunk_Data) * 4;
+		prev_h->size = next_f->size;
 		pop_node(alloc.free_list, pop);
-		printf("Coalesce prev size %zu\n", prev_h->size);
+		printf("Coalesce prev size %zu %p %p\n", prev_h->size, prev_h, next_f);
 		return (true);
 	} else if (!prev_alloc) {
 		Chunk_Data *prev_h = (Chunk_Data *)((char *)prev_chunk - prev_chunk->size - sizeof(Chunk_Data));
-		prev_chunk->size += h->size;
-		prev_h->size = prev_chunk->size;
-		printf("Coalesce prev size %zu\n", prev_h->size);
+		printf("Coalesce Prev %p %p\n", prev_h, f);
+		f->size = prev_chunk->size + h->size + sizeof(Chunk_Data) * 2;
+		prev_h->size = f->size;
 		return (true);
 	} else if (!next_alloc) {
 		Free_Node *chunk_node = (Free_Node *)(h + 1);
 		Free_Node *next_node = (Free_Node *)(next_chunk + 1);
-		copy_node(next_node, chunk_node);
-		if (next_node == alloc.free_list) {
-			alloc.free_list = chunk_node;
-		} else {
-			if (next_node->prev != NULL) next_node->prev->next = chunk_node;
-			if (next_node->next != NULL) next_node->next->prev = chunk_node;
-		}
-		h->size += next_chunk->size;
-		f->size = h->size;
-		printf("Coalesce next size %zu %zu\n", h->size, f->size);
+		Chunk_Data *next_f = (Chunk_Data *)((char *)next_chunk + next_chunk->size + sizeof(Chunk_Data));
+		printf("Coalesce Next %p %p\n", h, next_f);
+		pop_node(alloc.free_list, next_node);
+		h->size += next_chunk->size + sizeof(Chunk_Data) * 2;
+		next_f->size = h->size;
+		push_front(chunk_node);
 		return (true);
 	}
 	return (false);
